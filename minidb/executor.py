@@ -30,14 +30,60 @@ class Executor:
     def __init__(self, tree, catalog=None):
         self.tree = tree
         self.catalog = catalog or Catalog()
-        # Restore the table remembered in the database file
+        self.in_txn = False
+        self._reload_catalog()
+
+    def _reload_catalog(self):
+        self.catalog.tables.clear()
         if self.tree.table_name:
             self.catalog.tables[self.tree.table_name] = list(REQUIRED_SCHEMA)
 
     def execute(self, text):
         return self.run(parse(text))
 
+    # ---------- transactions ----------
+
+    def _rollback(self):
+        self.tree.rollback()
+        self._reload_catalog()
+        self.in_txn = False
+
+    def abort_open_transaction(self):
+        """Call before closing: an unfinished transaction is rolled back."""
+        if self.in_txn:
+            self._rollback()
+
     def run(self, stmt):
+        if isinstance(stmt, Begin):
+            if self.in_txn:
+                raise ExecutionError("A transaction is already open")
+            self.in_txn = True
+            return Result(message="Transaction started.")
+        if isinstance(stmt, Commit):
+            if not self.in_txn:
+                raise ExecutionError("No transaction is open")
+            self.tree.commit()
+            self.in_txn = False
+            return Result(message="Transaction committed.")
+        if isinstance(stmt, Rollback):
+            if not self.in_txn:
+                raise ExecutionError("No transaction is open")
+            self._rollback()
+            return Result(message="Transaction rolled back.")
+
+        if self.in_txn:
+            return self._dispatch(stmt)
+
+        # Auto-commit: each statement outside BEGIN is its own transaction
+        try:
+            result = self._dispatch(stmt)
+            self.tree.commit()
+            return result
+        except Exception:
+            self._rollback()
+            raise
+
+    def _dispatch(self, stmt):
         if isinstance(stmt, CreateTable):
             if len(stmt.table.encode("utf-8")) > 32:
                 raise ExecutionError("table name too long (max 32 bytes)")
@@ -52,8 +98,6 @@ class Executor:
             return self._delete(stmt)
         if isinstance(stmt, Update):
             return self._update(stmt)
-        if isinstance(stmt, (Begin, Commit, Rollback)):
-            raise ExecutionError(f"{type(stmt).__name__.upper()} is not supported yet")
         raise ExecutionError(f"Cannot execute {stmt!r}")
 
     # ---------- INSERT ----------
@@ -109,8 +153,6 @@ class Executor:
                     end = c.value if end is None else min(end, c.value)
             rows = [row for _, row in self.tree.scan(start, end)]
 
-        # Re-check every condition on the candidate rows. This keeps the
-        # result correct even when a fast path only narrowed the search.
         rows = [r for r in rows if self._matches(r, stmt.where)]
         return Result(rows=rows, message=f"({len(rows)} rows)")
 
@@ -126,10 +168,7 @@ class Executor:
                 return False
         return True
 
-    # ---------- shared row finder ----------
-
     def _find_rows(self, table, conditions):
-        """Return the rows matching the conditions (reuses SELECT's fast paths)."""
         return self._select(Select(table, conditions)).rows
 
     # ---------- DELETE ----------
@@ -154,8 +193,6 @@ class Executor:
             changes[column] = value
 
         rows = self._find_rows(stmt.table, stmt.where)
-        # Validate every new row before changing any, so a bad value
-        # cannot leave the table half-updated.
         new_rows = []
         for row_id, name, email in rows:
             new_name = changes.get("name", name)

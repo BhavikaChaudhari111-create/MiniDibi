@@ -75,6 +75,7 @@ def main():
                 print(run_sql(executor, buffer))
                 buffer = ""
     finally:
+        executor.abort_open_transaction()
         tree.close()
         print("Bye!")
 

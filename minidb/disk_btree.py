@@ -35,6 +35,7 @@ class DiskBTree:
             self.table_name = ""
             self._write(self.root, LeafPage())
             self._save_header()
+            self.pager.commit()
         else:
             magic, self.root, self.num_rows, raw_name = struct.unpack_from(
                 HEADER_FORMAT, self.pager.read_page(0), 0
@@ -67,8 +68,37 @@ class DiskBTree:
         self.table_name = name
         self._save_header()
 
+    # ---------- transactions ----------
 
-         # ---------- delete and update ----------
+    def commit(self):
+        self.pager.commit()
+
+    def rollback(self):
+        """Discard uncommitted changes and reload the tree state from page 0."""
+        self.pager.rollback()
+        _, self.root, self.num_rows, raw_name = struct.unpack_from(
+            HEADER_FORMAT, self.pager.read_page(0), 0
+        )
+        self.table_name = raw_name.rstrip(b"\x00").decode("utf-8")
+
+    # ---------- search ----------
+
+    def _find_leaf(self, key):
+        page_num = self.root
+        node = self._read(page_num)
+        while isinstance(node, InternalPage):
+            page_num = node.children[bisect_right(node.keys, key)]
+            node = self._read(page_num)
+        return page_num, node
+
+    def search(self, key):
+        _, leaf = self._find_leaf(key)
+        i = bisect_left(leaf.keys, key)
+        if i < len(leaf.keys) and leaf.keys[i] == key:
+            return deserialize_row(leaf.values[i])
+        return None
+
+    # ---------- delete and update ----------
 
     def delete(self, key):
         """Remove a row. Returns True if it existed. Nodes are not rebalanced."""
@@ -92,24 +122,7 @@ class DiskBTree:
             return False
         leaf.values[i] = value
         self._write(page_num, leaf)
-        return True   
-
-    # ---------- search ----------
-
-    def _find_leaf(self, key):
-        page_num = self.root
-        node = self._read(page_num)
-        while isinstance(node, InternalPage):
-            page_num = node.children[bisect_right(node.keys, key)]
-            node = self._read(page_num)
-        return page_num, node
-
-    def search(self, key):
-        _, leaf = self._find_leaf(key)
-        i = bisect_left(leaf.keys, key)
-        if i < len(leaf.keys) and leaf.keys[i] == key:
-            return deserialize_row(leaf.values[i])
-        return None
+        return True
 
     # ---------- insert ----------
 
