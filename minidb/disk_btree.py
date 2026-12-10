@@ -67,6 +67,33 @@ class DiskBTree:
         self.table_name = name
         self._save_header()
 
+
+         # ---------- delete and update ----------
+
+    def delete(self, key):
+        """Remove a row. Returns True if it existed. Nodes are not rebalanced."""
+        page_num, leaf = self._find_leaf(key)
+        i = bisect_left(leaf.keys, key)
+        if i >= len(leaf.keys) or leaf.keys[i] != key:
+            return False
+        del leaf.keys[i]
+        del leaf.values[i]
+        self._write(page_num, leaf)
+        self.num_rows -= 1
+        self._save_header()
+        return True
+
+    def update(self, key, username, email):
+        """Overwrite the row with this key. Returns True if it existed."""
+        value = serialize_row(key, username, email)  # validate first
+        page_num, leaf = self._find_leaf(key)
+        i = bisect_left(leaf.keys, key)
+        if i >= len(leaf.keys) or leaf.keys[i] != key:
+            return False
+        leaf.values[i] = value
+        self._write(page_num, leaf)
+        return True   
+
     # ---------- search ----------
 
     def _find_leaf(self, key):

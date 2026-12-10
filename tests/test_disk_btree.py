@@ -134,3 +134,90 @@ def test_bad_limits_rejected(tmp_path):
         make(tmp_path, leaf_max=1)
     with pytest.raises(ValueError):
         make(tmp_path, leaf_max=14)
+
+def test_delete_existing_and_missing(tmp_path):
+    tree = make(tmp_path, leaf_max=3, internal_max=3)
+    for k in range(1, 21):
+        tree.insert(k, f"u{k}", "x@y.com")
+    assert tree.delete(7) is True
+    assert tree.delete(7) is False
+    assert tree.delete(999) is False
+    assert tree.search(7) is None
+    assert tree.num_rows == 19
+    tree.validate()
+    tree.close()
+
+
+def test_delete_everything_then_reinsert(tmp_path):
+    tree = make(tmp_path, leaf_max=3, internal_max=3)
+    for k in range(1, 51):
+        tree.insert(k, f"u{k}", "x@y.com")
+    for k in range(1, 51):
+        assert tree.delete(k) is True
+    assert tree.num_rows == 0
+    assert list(tree.scan()) == []
+    for k in range(50, 0, -1):
+        tree.insert(k, f"n{k}", "x@y.com")
+    tree.validate()
+    assert [k for k, _ in tree.scan()] == list(range(1, 51))
+    tree.close()
+
+
+def test_random_insert_delete_matches_dict(tmp_path):
+    rng = random.Random(3)
+    tree = make(tmp_path, leaf_max=3, internal_max=3)
+    expected = {}
+    for _ in range(2000):
+        k = rng.randrange(300)
+        if rng.random() < 0.6:
+            if k not in expected:
+                tree.insert(k, f"u{k}", "x@y.com")
+                expected[k] = f"u{k}"
+        else:
+            assert tree.delete(k) == (k in expected)
+            expected.pop(k, None)
+    tree.validate()
+    assert [k for k, _ in tree.scan()] == sorted(expected)
+    for k, name in expected.items():
+        assert tree.search(k)[1] == name
+    tree.close()
+
+
+def test_range_scan_skips_deleted_rows(tmp_path):
+    tree = make(tmp_path, leaf_max=3, internal_max=3)
+    for k in range(1, 31):
+        tree.insert(k, f"u{k}", "x@y.com")
+    for k in range(10, 21):
+        tree.delete(k)
+    assert [k for k, _ in tree.scan(5, 25)] == [5, 6, 7, 8, 9, 21, 22, 23, 24, 25]
+    tree.close()
+
+
+def test_update_row(tmp_path):
+    tree = make(tmp_path, leaf_max=3, internal_max=3)
+    for k in range(1, 11):
+        tree.insert(k, f"u{k}", "x@y.com")
+    assert tree.update(4, "changed", "new@mail.com") is True
+    assert tree.search(4) == (4, "changed", "new@mail.com")
+    assert tree.update(99, "a", "b") is False
+    assert tree.num_rows == 10
+    tree.validate()
+    tree.close()
+
+
+def test_delete_survives_restart(tmp_path):
+    path = str(tmp_path / "t.db")
+    tree = DiskBTree(path, leaf_max=3, internal_max=3)
+    for k in range(1, 21):
+        tree.insert(k, f"u{k}", "x@y.com")
+    tree.delete(5)
+    tree.update(6, "six", "six@mail.com")
+    tree.close()
+
+    tree2 = DiskBTree(path, leaf_max=3, internal_max=3)
+    assert tree2.num_rows == 19
+    assert tree2.search(5) is None
+    assert tree2.search(6) == (6, "six", "six@mail.com")
+    tree2.validate()
+    tree2.close()
+            
