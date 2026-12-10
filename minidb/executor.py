@@ -4,6 +4,7 @@ from minidb.disk_btree import DiskBTree
 from minidb.parser import (
     Begin, Commit, CreateTable, Delete, Insert, Rollback, Select, Update, parse,
 )
+from minidb.row import serialize_row
 
 OPERATORS = {
     "=": lambda a, b: a == b,
@@ -47,7 +48,11 @@ class Executor:
             return self._insert(stmt)
         if isinstance(stmt, Select):
             return self._select(stmt)
-        if isinstance(stmt, (Update, Delete, Begin, Commit, Rollback)):
+        if isinstance(stmt, Delete):
+            return self._delete(stmt)
+        if isinstance(stmt, Update):
+            return self._update(stmt)
+        if isinstance(stmt, (Begin, Commit, Rollback)):
             raise ExecutionError(f"{type(stmt).__name__.upper()} is not supported yet")
         raise ExecutionError(f"Cannot execute {stmt!r}")
 
@@ -120,3 +125,46 @@ class Executor:
             if not OPERATORS[cond.op](actual, cond.value):
                 return False
         return True
+
+    # ---------- shared row finder ----------
+
+    def _find_rows(self, table, conditions):
+        """Return the rows matching the conditions (reuses SELECT's fast paths)."""
+        return self._select(Select(table, conditions)).rows
+
+    # ---------- DELETE ----------
+
+    def _delete(self, stmt):
+        rows = self._find_rows(stmt.table, stmt.where)
+        for row in rows:
+            self.tree.delete(row[0])
+        return Result(message=f"{len(rows)} rows deleted.")
+
+    # ---------- UPDATE ----------
+
+    def _update(self, stmt):
+        self.catalog.require_table(stmt.table)
+        changes = {}
+        for column, value in stmt.assignments:
+            self.catalog.column_index(stmt.table, column)
+            if column == "id":
+                raise ExecutionError("Changing id is not supported")
+            if not isinstance(value, str):
+                raise ExecutionError(f"Column '{column}' must be text")
+            changes[column] = value
+
+        rows = self._find_rows(stmt.table, stmt.where)
+        # Validate every new row before changing any, so a bad value
+        # cannot leave the table half-updated.
+        new_rows = []
+        for row_id, name, email in rows:
+            new_name = changes.get("name", name)
+            new_email = changes.get("email", email)
+            try:
+                serialize_row(row_id, new_name, new_email)
+            except ValueError as e:
+                raise ExecutionError(str(e))
+            new_rows.append((row_id, new_name, new_email))
+        for row_id, new_name, new_email in new_rows:
+            self.tree.update(row_id, new_name, new_email)
+        return Result(message=f"{len(new_rows)} rows updated.")
