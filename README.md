@@ -73,7 +73,7 @@ database is always entirely before or entirely after the transaction.
 | 1,000 id lookups | 0.383 s | 0.092 s |
 | full scan | 0.075 s | 0.007 s |
 
-B+tree height for 5,000 rows: 3 levels.
+B+tree height for 5,000 rows: 3 levels. Total Coverage = 95% 
 
 ## Known limitations
 
