@@ -1,9 +1,10 @@
 import sys
 
-from minidb.table import Table
+from minidb.btree import DuplicateKeyError
+from minidb.disk_btree import DiskBTree
 
 
-def handle_insert(table, parts):
+def handle_insert(tree, parts):
     if len(parts) != 4:
         print("Usage: insert <id> <username> <email>")
         return
@@ -13,22 +14,41 @@ def handle_insert(table, parts):
         print("Error: id must be a number")
         return
     try:
-        table.insert(row_id, parts[2], parts[3])
+        tree.insert(row_id, parts[2], parts[3])
         print("Inserted.")
+    except DuplicateKeyError:
+        print(f"Error: id {row_id} already exists")
     except ValueError as e:
         print(f"Error: {e}")
 
 
-def handle_select(table):
-    for row in table.select_all():
-        print(row)
-    print(f"({table.num_rows} rows)")
+def handle_select(tree, parts):
+    if len(parts) == 1:
+        count = 0
+        for _, row in tree.scan():
+            print(row)
+            count += 1
+        print(f"({count} rows)")
+    elif len(parts) == 2:
+        try:
+            row_id = int(parts[1])
+        except ValueError:
+            print("Error: id must be a number")
+            return
+        row = tree.search(row_id)
+        print(row if row is not None else "Not found.")
+    else:
+        print("Usage: select  OR  select <id>")
+
+
+def handle_btree(tree):
+    print(f"Tree height: {tree.height()}   Rows: {tree.num_rows}")
 
 
 def main():
     filename = sys.argv[1] if len(sys.argv) > 1 else "mydb.db"
-    table = Table(filename)
-    print(f"MiniDibi opened '{filename}'. Commands: insert, select, .exit")
+    tree = DiskBTree(filename)
+    print(f"MiniDibi opened '{filename}'. Commands: insert, select, .btree, .exit")
 
     try:
         while True:
@@ -45,13 +65,15 @@ def main():
             if command == ".exit":
                 break
             elif command == "insert":
-                handle_insert(table, parts)
+                handle_insert(tree, parts)
             elif command == "select":
-                handle_select(table)
+                handle_select(tree, parts)
+            elif command == ".btree":
+                handle_btree(tree)
             else:
                 print(f"Unrecognized command: {command}")
     finally:
-        table.close()
+        tree.close()
         print("Bye!")
 
 
