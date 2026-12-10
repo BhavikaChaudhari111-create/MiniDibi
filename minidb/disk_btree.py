@@ -14,7 +14,7 @@ from minidb.pager import PAGE_SIZE, Pager
 from minidb.row import deserialize_row, serialize_row
 
 MAGIC = b"MDB1"
-HEADER_FORMAT = "<4sII"  # magic, root page, row count
+HEADER_FORMAT = "<4sII32s"  # magic, root page, row count, table name
 
 
 class DiskBTree:
@@ -32,14 +32,16 @@ class DiskBTree:
             self.pager.allocate_page()
             self.root = self.pager.allocate_page()
             self.num_rows = 0
+            self.table_name = ""
             self._write(self.root, LeafPage())
             self._save_header()
         else:
-            magic, self.root, self.num_rows = struct.unpack_from(
+            magic, self.root, self.num_rows, raw_name = struct.unpack_from(
                 HEADER_FORMAT, self.pager.read_page(0), 0
             )
             if magic != MAGIC:
                 raise ValueError("not a MiniDibi database file")
+            self.table_name = raw_name.rstrip(b"\x00").decode("utf-8")
 
     # ---------- page helpers ----------
 
@@ -50,8 +52,20 @@ class DiskBTree:
         self.pager.write_page(page_num, node.to_bytes())
 
     def _save_header(self):
-        header = struct.pack(HEADER_FORMAT, MAGIC, self.root, self.num_rows)
+        header = struct.pack(
+            HEADER_FORMAT,
+            MAGIC,
+            self.root,
+            self.num_rows,
+            self.table_name.encode("utf-8"),
+        )
         self.pager.write_page(0, header + bytes(PAGE_SIZE - len(header)))
+
+    def set_table_name(self, name):
+        if len(name.encode("utf-8")) > 32:
+            raise ValueError("table name too long (max 32 bytes)")
+        self.table_name = name
+        self._save_header()
 
     # ---------- search ----------
 

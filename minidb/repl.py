@@ -1,77 +1,79 @@
 import sys
 
-from minidb.btree import DuplicateKeyError
+from minidb.catalog import COLUMN_NAMES, CatalogError
 from minidb.disk_btree import DiskBTree
+from minidb.executor import ExecutionError, Executor
+from minidb.parser import ParseError
+from minidb.tokenizer import TokenizeError
+
+HELP = """Type SQL ending with a semicolon:
+  CREATE TABLE users (id INT, name TEXT, email TEXT);
+  INSERT INTO users VALUES (1, 'ravi', 'ravi@mail.com');
+  SELECT * FROM users;
+  SELECT * FROM users WHERE id > 3 AND id < 10;
+Commands: .help  .btree  .exit"""
 
 
-def handle_insert(tree, parts):
-    if len(parts) != 4:
-        print("Usage: insert <id> <username> <email>")
-        return
+def format_result(result):
+    """Turn a Result into printable text."""
+    if result.rows is None:
+        return result.message
+    lines = []
+    if result.rows:
+        table = [[str(v) for v in row] for row in result.rows]
+        widths = [
+            max(len(h), *(len(r[i]) for r in table))
+            for i, h in enumerate(COLUMN_NAMES)
+        ]
+        lines.append(" | ".join(h.ljust(w) for h, w in zip(COLUMN_NAMES, widths)))
+        lines.append("-+-".join("-" * w for w in widths))
+        for r in table:
+            lines.append(" | ".join(v.ljust(w) for v, w in zip(r, widths)))
+    lines.append(result.message)
+    return "\n".join(lines)
+
+
+def run_sql(executor, text):
+    """Run one SQL statement and return text to print. Never raises for user errors."""
     try:
-        row_id = int(parts[1])
-    except ValueError:
-        print("Error: id must be a number")
-        return
-    try:
-        tree.insert(row_id, parts[2], parts[3])
-        print("Inserted.")
-    except DuplicateKeyError:
-        print(f"Error: id {row_id} already exists")
-    except ValueError as e:
-        print(f"Error: {e}")
-
-
-def handle_select(tree, parts):
-    if len(parts) == 1:
-        count = 0
-        for _, row in tree.scan():
-            print(row)
-            count += 1
-        print(f"({count} rows)")
-    elif len(parts) == 2:
-        try:
-            row_id = int(parts[1])
-        except ValueError:
-            print("Error: id must be a number")
-            return
-        row = tree.search(row_id)
-        print(row if row is not None else "Not found.")
-    else:
-        print("Usage: select  OR  select <id>")
-
-
-def handle_btree(tree):
-    print(f"Tree height: {tree.height()}   Rows: {tree.num_rows}")
+        return format_result(executor.execute(text))
+    except (TokenizeError, ParseError, CatalogError, ExecutionError) as e:
+        return f"Error: {e}"
 
 
 def main():
     filename = sys.argv[1] if len(sys.argv) > 1 else "mydb.db"
     tree = DiskBTree(filename)
-    print(f"MiniDibi opened '{filename}'. Commands: insert, select, .btree, .exit")
+    executor = Executor(tree)
+    print(f"MiniDibi opened '{filename}'. Type .help for help.")
 
+    buffer = ""
     try:
         while True:
             try:
-                line = input("minidb> ").strip()
+                line = input("minidb> " if not buffer else "   ...> ")
             except EOFError:
                 break
-            if not line:
+
+            # dot-commands only work at the start of a statement
+            if not buffer and line.strip().startswith("."):
+                command = line.strip().lower()
+                if command == ".exit":
+                    break
+                elif command == ".help":
+                    print(HELP)
+                elif command == ".btree":
+                    print(f"Tree height: {tree.height()}   Rows: {tree.num_rows}")
+                else:
+                    print(f"Unknown command: {command}")
                 continue
 
-            parts = line.split()
-            command = parts[0].lower()
-
-            if command == ".exit":
-                break
-            elif command == "insert":
-                handle_insert(tree, parts)
-            elif command == "select":
-                handle_select(tree, parts)
-            elif command == ".btree":
-                handle_btree(tree)
-            else:
-                print(f"Unrecognized command: {command}")
+            buffer = (buffer + " " + line).strip()
+            if not buffer:
+                continue
+            if buffer.endswith(";"):
+                print(run_sql(executor, buffer))
+                buffer = ""
     finally:
         tree.close()
         print("Bye!")

@@ -14,6 +14,8 @@ class Catalog:
     def create_table(self, name, columns):
         if name in self.tables:
             raise CatalogError(f"Table '{name}' already exists")
+        if self.tables:
+            raise CatalogError("Only one table is supported for now")
         if columns != REQUIRED_SCHEMA:
             raise CatalogError(
                 "Only this schema is supported: "

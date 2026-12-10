@@ -1,5 +1,5 @@
 from minidb.btree import DuplicateKeyError
-from minidb.catalog import COLUMN_NAMES, Catalog, CatalogError
+from minidb.catalog import COLUMN_NAMES, REQUIRED_SCHEMA, Catalog, CatalogError
 from minidb.disk_btree import DiskBTree
 from minidb.parser import (
     Begin, Commit, CreateTable, Delete, Insert, Rollback, Select, Update, parse,
@@ -29,13 +29,19 @@ class Executor:
     def __init__(self, tree, catalog=None):
         self.tree = tree
         self.catalog = catalog or Catalog()
+        # Restore the table remembered in the database file
+        if self.tree.table_name:
+            self.catalog.tables[self.tree.table_name] = list(REQUIRED_SCHEMA)
 
     def execute(self, text):
         return self.run(parse(text))
 
     def run(self, stmt):
         if isinstance(stmt, CreateTable):
+            if len(stmt.table.encode("utf-8")) > 32:
+                raise ExecutionError("table name too long (max 32 bytes)")
             self.catalog.create_table(stmt.table, stmt.columns)
+            self.tree.set_table_name(stmt.table)
             return Result(message=f"Table '{stmt.table}' created.")
         if isinstance(stmt, Insert):
             return self._insert(stmt)
@@ -74,7 +80,6 @@ class Executor:
             self.catalog.column_index(stmt.table, cond.column)
 
         id_conds = [c for c in stmt.where if c.column == "id"]
-        other_conds = [c for c in stmt.where if c.column != "id"]
 
         # Fast path 1: id = value  -> direct B-tree lookup
         exact = [c for c in id_conds if c.op == "="]
