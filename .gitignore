@@ -3,3 +3,7 @@ __pycache__/
 *.db
 *.pyc
 .pytest_cache/
+
+.coverage
+bench_*.db
+*.db-wal
