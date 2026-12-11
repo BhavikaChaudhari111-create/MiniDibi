@@ -69,9 +69,9 @@ database is always entirely before or entirely after the transaction.
 
 | | MiniDibi | sqlite3 |
 |---|---|---|
-| insert | 2.196 s | 0.025 s |
-| 1,000 id lookups | 0.383 s | 0.092 s |
-| full scan | 0.075 s | 0.007 s |
+| insert | 2.063 s | 0.022 s |
+| 1,000 id lookups | 0.402 s | 0.072 s |
+| full scan | 0.025 s | 0.006 s |
 
 B+tree height for 5,000 rows: 3 levels. Total Coverage = 95% 
 
